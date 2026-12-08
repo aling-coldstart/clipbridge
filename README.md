@@ -116,10 +116,13 @@ xcrun swiftc -O -o clipbridge mac/Sources/*.swift   # 编译 Mac 端
 CLIPBRIDGE_HOST=user@windows-ip ./clipbridge        # 前台运行，日志直接输出到终端
 ```
 
-Mac 端内容比对的测试（不读写剪贴板）：
+Mac 端的测试（不读写剪贴板，不联网）：
 
 ```bash
+# 内容比对
 xcrun swiftc -o signature-tests mac/Sources/Signature.swift tests/signature.tests.swift && ./signature-tests
+# 监听连接用的子进程读取（连接半死时不会卡住）
+xcrun swiftc -o shell-tests mac/Sources/Config.swift mac/Sources/Shell.swift tests/shell.tests.swift && ./shell-tests
 ```
 
 Windows 端的测试会启动一个真实的 listener 并改写剪贴板，建议在 SSH 会话里运行（SSH 会话有独立的剪贴板，不影响桌面）：
