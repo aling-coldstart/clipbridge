@@ -55,6 +55,59 @@ func runTool(_ path: String, _ args: [String], whileRunning: (() -> Bool)? = nil
     return CommandResult(status: process.terminationStatus, output: text)
 }
 
+/// How a tool run by `streamLines` ended.
+enum StreamEnd: Equatable {
+    case launchFailed(String)
+    case exited(Int32)
+    /// Its output ended but it kept running, so it was stopped.
+    case stopped
+}
+
+/// Run a tool and hand each line it prints to `onLine` (trimmed), until its output ends.
+/// A tool that closed its output but is still running `exitGrace` seconds later is
+/// stopped: an ssh ControlMaster can outlive its own session, and waiting for it to
+/// exit would block the caller forever.
+func streamLines(_ path: String, _ args: [String], exitGrace: TimeInterval = 2,
+                 onLine: (String) -> Void) -> StreamEnd {
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: path)
+    process.arguments = args
+    process.standardInput = FileHandle.nullDevice
+    process.standardError = FileHandle.nullDevice
+    let pipe = Pipe()
+    process.standardOutput = pipe
+    do { try process.run() } catch { return .launchFailed("\(error)") }
+
+    var buffer = Data()
+    let reader = pipe.fileHandleForReading
+    while true {
+        let chunk = reader.availableData
+        if chunk.isEmpty { break }
+        buffer.append(chunk)
+        while let newline = buffer.firstIndex(of: UInt8(ascii: "\n")) {
+            let line = String(decoding: buffer[..<newline], as: UTF8.self)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            buffer.removeSubrange(...newline)
+            onLine(line)
+        }
+    }
+    if waitForExit(of: process, upTo: exitGrace) { return .exited(process.terminationStatus) }
+    process.terminate()
+    if !waitForExit(of: process, upTo: exitGrace) { kill(process.processIdentifier, SIGKILL) }
+    process.waitUntilExit()
+    return .stopped
+}
+
+/// True once `process` has exited; false if it is still running after `seconds`.
+private func waitForExit(of process: Process, upTo seconds: TimeInterval) -> Bool {
+    let deadline = Date().addingTimeInterval(seconds)
+    while process.isRunning {
+        if Date() >= deadline { return false }
+        Thread.sleep(forTimeInterval: 0.05)
+    }
+    return true
+}
+
 @discardableResult
 func ssh(_ remoteCommand: String) -> CommandResult {
     runTool("/usr/bin/ssh", Config.sshOptions + [Config.host, remoteCommand])

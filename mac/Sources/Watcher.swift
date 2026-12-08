@@ -26,44 +26,30 @@ final class Watcher {
 
     /// Runs until the SSH session ends. Returns true if the remote side said HELLO.
     private func runSession() -> Bool {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
-        process.arguments = [
+        var gotHello = false
+        let arguments = [
             "-o", "BatchMode=yes", "-o", "ConnectTimeout=5",
             "-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=2",
             "-o", "ControlMaster=yes", "-o", "ControlPath=\(Config.controlPath)",
             Config.host,
             "powershell -NoProfile -ExecutionPolicy Bypass -File \(Config.remoteDir)\\watch.ps1",
         ]
-        process.standardInput = FileHandle.nullDevice
-        process.standardError = FileHandle.nullDevice
-        let pipe = Pipe()
-        process.standardOutput = pipe
-        do { try process.run() } catch { log("ssh launch failed: \(error)"); return false }
-
-        var gotHello = false
-        var buffer = Data()
-        let reader = pipe.fileHandleForReading
-        while true {
-            let chunk = reader.availableData
-            if chunk.isEmpty { break }
-            buffer.append(chunk)
-            while let newline = buffer.firstIndex(of: UInt8(ascii: "\n")) {
-                let line = String(decoding: buffer[..<newline], as: UTF8.self)
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
-                buffer.removeSubrange(...newline)
-                if line == "HELLO" {
-                    gotHello = true
-                    log("connected to \(Config.host)")
-                    onConnected()
-                } else if line.hasPrefix("CLIP ") {
-                    onClip(String(line.dropFirst(5)))
-                } else if line.hasPrefix("NOTE ") {
-                    onNotice(String(line.dropFirst(5)))
-                }
+        let end = streamLines("/usr/bin/ssh", arguments) { line in
+            if line == "HELLO" {
+                gotHello = true
+                log("connected to \(Config.host)")
+                onConnected()
+            } else if line.hasPrefix("CLIP ") {
+                onClip(String(line.dropFirst(5)))
+            } else if line.hasPrefix("NOTE ") {
+                onNotice(String(line.dropFirst(5)))
             }
         }
-        process.waitUntilExit()
+        switch end {
+        case .launchFailed(let reason): log("ssh launch failed: \(reason)")
+        case .stopped: log("ssh kept running after its session ended; stopped it")
+        case .exited: break
+        }
         return gotHello
     }
 }

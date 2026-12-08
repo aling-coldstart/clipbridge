@@ -17,6 +17,14 @@ jobs:
           set +e
           ./clipbridge; code=$?
           test "$code" -eq 64
+      - name: Signature tests
+        run: |
+          xcrun swiftc -o signature-tests mac/Sources/Signature.swift tests/signature.tests.swift
+          ./signature-tests
+      - name: Shell helper tests
+        run: |
+          xcrun swiftc -o shell-tests mac/Sources/Config.swift mac/Sources/Shell.swift tests/shell.tests.swift
+          ./shell-tests
 
   lint-shell:
     runs-on: ubuntu-latest
